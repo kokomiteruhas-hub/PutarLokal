@@ -1,0 +1,198 @@
+package id.putarlokal.app
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.os.Build
+import android.util.LruCache
+import android.util.Size
+import android.view.LayoutInflater
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.Locale
+
+fun duration(ms: Long): String {
+    val s = ms / 1000
+    return if (s >= 3600) String.format(Locale.US, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+    else String.format(Locale.US, "%d:%02d", s / 60, s % 60)
+}
+
+fun fileSize(bytes: Long): String =
+    if (bytes >= 1L shl 30) String.format(Locale.US, "%.1f GB", bytes / 1073741824.0)
+    else String.format(Locale.US, "%.0f MB", bytes / 1048576.0)
+
+fun info(v: Video) = "${v.folder} • ${fileSize(v.size)}"
+
+private val cache = object : LruCache<Long, Bitmap>(32 * 1024 * 1024) {
+    override fun sizeOf(key: Long, value: Bitmap) = value.byteCount
+}
+
+private fun thumbnail(context: Context, v: Video): Bitmap? = cache.get(v.id) ?: runCatching {
+    val bmp = if (Build.VERSION.SDK_INT >= 29) {
+        context.contentResolver.loadThumbnail(v.uri, Size(640, 640), null)
+    } else {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(context, v.uri)
+            r.getScaledFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 640, 640)
+        } finally {
+            r.release()
+        }
+    }
+    bmp?.also { cache.put(v.id, it) }
+}.getOrNull()
+
+@Composable
+fun Thumb(v: Video, modifier: Modifier) {
+    val context = LocalContext.current
+    val bmp by produceState<Bitmap?>(null, v.id) {
+        value = withContext(Dispatchers.IO) { thumbnail(context, v) }
+    }
+    Box(modifier.background(Color(0xFF23272B))) {
+        bmp?.let { Image(it.asImageBitmap(), v.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+    }
+}
+
+/** ExoPlayer KEDUA: tanpa suara dan tanpa audio focus, jadi player utama tidak terganggu. */
+@Composable
+fun Preview(v: Video, modifier: Modifier) {
+    val context = LocalContext.current
+    val preview = remember(v.id) {
+        ExoPlayer.Builder(context).build().apply {
+            volume = 0f
+            repeatMode = Player.REPEAT_MODE_ONE
+            setMediaItem(MediaItem.fromUri(v.uri), if (v.durationMs > 30_000) v.durationMs / 10 else 0L)
+            prepare()
+            play()
+        }
+    }
+    DisposableEffect(preview) { onDispose { preview.release() } }
+    Box(modifier) {
+        key(v.id) {
+            AndroidView(
+                factory = {
+                    (LayoutInflater.from(it).inflate(R.layout.preview_player, null) as PlayerView)
+                        .apply { player = preview }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Icon(Icons.Default.VolumeOff, null, Modifier.align(Alignment.TopEnd).padding(8.dp), Color.White)
+    }
+}
+
+/** Ketuk = putar. Tekan lama dan tahan = preview. Lepas = berhenti. */
+@Composable
+fun PreviewThumb(v: Video, progress: Float, modifier: Modifier, onClick: () -> Unit) {
+    var previewing by remember(v.id) { mutableStateOf(false) }
+    val click by rememberUpdatedState(onClick)
+    Box(modifier.pointerInput(v.id) {
+        detectTapGestures(
+            onPress = {
+                tryAwaitRelease()
+                previewing = false
+            },
+            onLongPress = { previewing = true },
+            onTap = { click() }
+        )
+    }) {
+        Thumb(v, Modifier.fillMaxSize())
+        if (previewing) Preview(v, Modifier.fillMaxSize())
+        else Text(
+            duration(v.durationMs), color = Color.White, fontSize = 12.sp,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
+                .background(Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp)
+        )
+        if (progress > 0f) Box(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth(progress).height(3.dp).background(Accent)
+        )
+    }
+}
+
+@Composable
+fun Menu(state: AppState, v: Video) {
+    var open by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, "Menu") }
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem(
+                { Text(if (v.id in state.later) "Hapus dari Tonton nanti" else "Simpan ke Tonton nanti") },
+                { state.toggleLater(v.id); open = false })
+            DropdownMenuItem(
+                { Text(if (v.id in state.liked) "Batal suka" else "Suka") },
+                { state.toggleLiked(v.id); open = false })
+            DropdownMenuItem({ Text("Bagikan") }, { share(context, v); open = false })
+        }
+    }
+}
+
+fun share(context: Context, v: Video) {
+    val send = Intent(Intent.ACTION_SEND).setType("video/*")
+        .putExtra(Intent.EXTRA_STREAM, v.uri)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    context.startActivity(Intent.createChooser(send, "Bagikan video"))
+}
+
+/** Kartu besar di Beranda. */
+@Composable
+fun BigCard(state: AppState, v: Video) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        PreviewThumb(v, state.progress(v), Modifier.fillMaxWidth().aspectRatio(16f / 9f)) { state.play(v) }
+        Row(Modifier.padding(start = 12.dp, top = 10.dp)) {
+            Box(Modifier.size(36.dp).clip(CircleShape).background(Color(0xFF115E59)), Alignment.Center) {
+                Text(v.folder.take(1).uppercase())
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(v.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                Text(info(v), color = Color.Gray, fontSize = 12.sp)
+            }
+            Menu(state, v)
+        }
+    }
+}
+
+/** Baris ringkas untuk riwayat, pencarian, dan daftar berikutnya. */
+@Composable
+fun RowCard(state: AppState, v: Video) {
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 6.dp, bottom = 6.dp)) {
+        PreviewThumb(
+            v, state.progress(v),
+            Modifier.width(160.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp))
+        ) { state.play(v) }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(v.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+            Text(info(v), color = Color.Gray, fontSize = 12.sp, maxLines = 2)
+        }
+        Menu(state, v)
+    }
+}
