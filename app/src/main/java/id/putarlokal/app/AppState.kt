@@ -1,5 +1,6 @@
 package id.putarlokal.app
 
+import androidx.compose.runtime.derivedStateOf
 import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +23,18 @@ class AppState(app: Application) : AndroidViewModel(app) {
     var videos by mutableStateOf(listOf<Video>())
         private set
     var loading by mutableStateOf(false)
+        private set
+    /** Angka acak penentu urutan Beranda dan Klip. */
+    var seed by mutableStateOf(System.nanoTime())
+        private set
+    val feed by derivedStateOf {
+        videos.sortedBy {
+            val x = (it.id xor seed) * -0x61c8864680b583ebL
+            (x xor (x ushr 31)) * -0x40a7b892e31b1a47L
+        }
+    }
+    var fullscreen by mutableStateOf(false)
+    var speed by mutableStateOf(1f)
         private set
     var current by mutableStateOf<Video?>(null)
         private set
@@ -80,16 +93,31 @@ class AppState(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun next(v: Video): Video? {
-        val longs = videos.filter { !it.isShort }
+    fun next(v: Video) = step(v, 1)
+
+    fun previous(v: Video) = step(v, -1)
+
+    private fun step(v: Video, by: Int): Video? {
+        val longs = feed.filter { !it.isShort }
         val i = longs.indexOfFirst { it.id == v.id }
-        return if (longs.size > 1) longs[(i + 1) % longs.size] else null
+        return if (longs.size > 1) longs[(i + by + longs.size) % longs.size] else null
+    }
+
+    fun reshuffle() {
+        seed = System.nanoTime()
+        refresh()
+    }
+
+    fun changeSpeed(value: Float) {
+        speed = value
+        player.setPlaybackSpeed(value)
     }
 
     fun play(v: Video, expand: Boolean = true) {
         savePosition()
         current = v
         expanded = expand
+        player.setPlaybackSpeed(speed)
         player.repeatMode = if (v.isShort) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         val saved = if (v.isShort) 0L else store.position(v.id)
         val start = if (saved < v.durationMs - 3000) saved else 0L
@@ -106,6 +134,7 @@ class AppState(app: Application) : AndroidViewModel(app) {
         player.clearMediaItems()
         current = null
         expanded = false
+        fullscreen = false
     }
 
     fun toggle() {

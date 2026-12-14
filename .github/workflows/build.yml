@@ -9,6 +9,15 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.10.2" }
+      - uses: actions/cache@v4
+        with:
+          path: ~/kunci
+          key: kunci-debug-v1
+      - name: Siapkan kunci tanda tangan
+        run: |
+          mkdir -p ~/kunci
+          test -f ~/kunci/debug.keystore || keytool -genkeypair -keystore ~/kunci/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Debug"
+          echo "KEYSTORE=$HOME/kunci/debug.keystore" >> "$GITHUB_ENV"
       - name: Build
         run: gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4

@@ -1,5 +1,17 @@
 package id.putarlokal.app
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -30,22 +42,43 @@ private fun Empty(text: String) {
     Box(Modifier.fillMaxWidth().padding(48.dp), Alignment.Center) { Text(text) }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Home(state: AppState) {
-    var chip by remember { mutableStateOf("Semua") }
-    var query by remember { mutableStateOf("") }
-    var searching by remember { mutableStateOf(false) }
-    BackHandler(searching) { searching = false; query = "" }
+    var chip by rememberSaveable { mutableStateOf("Semua") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var lastSeed by rememberSaveable { mutableLongStateOf(state.seed) }
+    var showTop by remember { mutableStateOf(true) }
+    val list = rememberLazyListState()
+    BackHandler(searching && !state.expanded) { searching = false; query = "" }
+    LaunchedEffect(state.seed) {
+        if (lastSeed != state.seed) {
+            lastSeed = state.seed
+            list.scrollToItem(0)
+            showTop = true
+        }
+    }
+    val scroll = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y < -8) showTop = false else if (available.y > 8) showTop = true
+                return Offset.Zero
+            }
+        }
+    }
 
-    Column {
-        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (searching) {
-                IconButton({ searching = false; query = "" }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") }
-                TextField(query, { query = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("Cari video") })
-            } else {
-                Text("PutarLokal", Modifier.weight(1f).padding(start = 8.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                IconButton({ state.refresh() }) { Icon(Icons.Default.Refresh, "Muat ulang") }
-                IconButton({ searching = true }) { Icon(Icons.Default.Search, "Cari") }
+    Column(Modifier.nestedScroll(scroll)) {
+        AnimatedVisibility(showTop || searching) {
+            Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (searching) {
+                    IconButton({ searching = false; query = "" }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") }
+                    TextField(query, { query = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("Cari video") })
+                } else {
+                    Text("PutarLokal", Modifier.weight(1f).padding(start = 8.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    IconButton({ state.reshuffle() }) { Icon(Icons.Default.Shuffle, "Acak") }
+                    IconButton({ searching = true }) { Icon(Icons.Default.Search, "Cari") }
+                }
             }
         }
         val folders = state.videos.map { it.folder }.distinct()
@@ -54,7 +87,7 @@ fun Home(state: AppState) {
                 FilterChip(chip == it, { chip = it }, { Text(it) })
             }
         }
-        val shown = state.videos.filter {
+        val shown = state.feed.filter {
             if (searching && query.isNotBlank()) it.title.contains(query, true)
             else !it.isShort && when (chip) {
                 "Semua" -> true
@@ -62,13 +95,29 @@ fun Home(state: AppState) {
                 else -> it.folder == chip
             }
         }
-        if (state.loading && state.videos.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
-        LazyColumn(Modifier.fillMaxSize()) {
-            if (shown.isEmpty() && !state.loading) item { Empty("Tidak ada video.") }
-            items(shown, key = { it.id }) {
-                if (searching) RowCard(state, it) else BigCard(state, it)
+        PullToRefreshBox(state.loading && state.videos.isNotEmpty(), { state.reshuffle() }, Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.fillMaxSize(), list) {
+                if (state.loading && state.videos.isEmpty()) items(4) { Skeleton() }
+                else if (shown.isEmpty()) item { Empty("Tidak ada video.") }
+                items(shown, key = { it.id }) {
+                    Box(Modifier.animateItem()) {
+                        if (searching) RowCard(state, it) else BigCard(state, it)
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun Skeleton() {
+    val shine by rememberInfiniteTransition(label = "kilau").animateFloat(
+        0.3f, 0.8f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "kilau")
+    val box = Modifier.graphicsLayer { alpha = shine }.background(Color(0xFF2A2F34), RoundedCornerShape(6.dp))
+    Column(Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).then(box))
+        Box(Modifier.padding(12.dp).fillMaxWidth(0.8f).height(16.dp).then(box))
+        Box(Modifier.padding(start = 12.dp).fillMaxWidth(0.5f).height(12.dp).then(box))
     }
 }
 
@@ -96,8 +145,8 @@ fun History(state: AppState) {
 
 @Composable
 fun Library(state: AppState) {
-    var open by remember { mutableStateOf<String?>(null) }
-    BackHandler(open != null) { open = null }
+    var open by rememberSaveable { mutableStateOf<String?>(null) }
+    BackHandler(open != null && !state.expanded) { open = null }
     val folders = state.videos.groupBy { it.folder }
     val selected = open
     if (selected != null) {
@@ -127,16 +176,3 @@ fun Library(state: AppState) {
     }
 }
 
-@Composable
-fun MiniPlayer(state: AppState, v: Video) {
-    Surface(tonalElevation = 6.dp) {
-        Row(Modifier.fillMaxWidth().height(64.dp).clickable { state.expanded = true }, verticalAlignment = Alignment.CenterVertically) {
-            MainPlayerView(state, Modifier.width(112.dp).fillMaxHeight(), controls = false)
-            Text(v.title, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            IconButton({ state.toggle() }) {
-                Icon(if (state.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Putar/jeda")
-            }
-            IconButton({ state.close() }) { Icon(Icons.Default.Close, "Tutup") }
-        }
-    }
-}

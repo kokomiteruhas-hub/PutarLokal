@@ -1,5 +1,11 @@
 package id.putarlokal.app
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -95,8 +101,17 @@ fun Preview(v: Video, modifier: Modifier) {
             play()
         }
     }
-    DisposableEffect(preview) { onDispose { preview.release() } }
-    Box(modifier) {
+    var ready by remember(v.id) { mutableStateOf(false) }
+    DisposableEffect(preview) {
+        preview.addListener(object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                ready = true
+            }
+        })
+        onDispose { preview.release() }
+    }
+    val fade by animateFloatAsState(if (ready) 1f else 0f, tween(250), label = "preview")
+    Box(modifier.graphicsLayer { alpha = fade }) {
         key(v.id) {
             AndroidView(
                 factory = {
@@ -115,13 +130,21 @@ fun Preview(v: Video, modifier: Modifier) {
 fun PreviewThumb(v: Video, progress: Float, modifier: Modifier, onClick: () -> Unit) {
     var previewing by remember(v.id) { mutableStateOf(false) }
     val click by rememberUpdatedState(onClick)
-    Box(modifier.pointerInput(v.id) {
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, label = "tekan")
+    val haptic = LocalHapticFeedback.current
+    Box(modifier.graphicsLayer { scaleX = scale; scaleY = scale }.pointerInput(v.id) {
         detectTapGestures(
             onPress = {
+                pressed = true
                 tryAwaitRelease()
+                pressed = false
                 previewing = false
             },
-            onLongPress = { previewing = true },
+            onLongPress = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                previewing = true
+            },
             onTap = { click() }
         )
     }) {
@@ -138,21 +161,21 @@ fun PreviewThumb(v: Video, progress: Float, modifier: Modifier, onClick: () -> U
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Menu(state: AppState, v: Video) {
     var open by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, "Menu") }
-        DropdownMenu(open, { open = false }) {
-            DropdownMenuItem(
-                { Text(if (v.id in state.later) "Hapus dari Tonton nanti" else "Simpan ke Tonton nanti") },
-                { state.toggleLater(v.id); open = false })
-            DropdownMenuItem(
-                { Text(if (v.id in state.liked) "Batal suka" else "Suka") },
-                { state.toggleLiked(v.id); open = false })
-            DropdownMenuItem({ Text("Bagikan") }, { share(context, v); open = false })
+    IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, "Menu") }
+    if (open) ModalBottomSheet({ open = false }) {
+        @Composable
+        fun Item(text: String, action: () -> Unit) {
+            ListItem({ Text(text) }, Modifier.clickable { action(); open = false })
         }
+        Item(if (v.id in state.later) "Hapus dari Tonton nanti" else "Simpan ke Tonton nanti") { state.toggleLater(v.id) }
+        Item(if (v.id in state.liked) "Batal suka" else "Suka") { state.toggleLiked(v.id) }
+        Item("Bagikan") { share(context, v) }
+        Spacer(Modifier.height(24.dp))
     }
 }
 
