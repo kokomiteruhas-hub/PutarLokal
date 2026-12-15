@@ -11,7 +11,7 @@ for f in lanskap tegak; do
   adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Movies/$f.mp4 || true
 done
 echo "== PASANG =="
-adb install app/build/outputs/apk/release/app-release.apk
+adb install app/build/outputs/apk/debug/app-debug.apk
 adb shell pm grant $PKG android.permission.READ_MEDIA_VIDEO
 adb logcat -c
 echo "== BUKA =="

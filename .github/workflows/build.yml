@@ -9,25 +9,16 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.10.2" }
-      - uses: actions/cache@v4
-        with:
-          path: ~/kunci
-          key: kunci-debug-v1
-      - name: Siapkan kunci tanda tangan
-        run: |
-          mkdir -p ~/kunci
-          test -f ~/kunci/debug.keystore || keytool -genkeypair -keystore ~/kunci/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Debug"
-          echo "KEYSTORE=$HOME/kunci/debug.keystore" >> "$GITHUB_ENV"
       - name: Build
-        run: gradle assembleRelease --no-daemon
+        run: gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: PutarLokal-apk
-          path: app/build/outputs/apk/release/*.apk
+          path: app/build/outputs/apk/debug/*.apk
       - name: Periksa APK
         run: |
-          ls -l app/build/outputs/apk/release/
-          "$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/apksigner" verify --verbose app/build/outputs/apk/release/*.apk
+          ls -l app/build/outputs/apk/debug/
+          "$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/apksigner" verify --verbose app/build/outputs/apk/debug/*.apk
       - name: Aktifkan KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
