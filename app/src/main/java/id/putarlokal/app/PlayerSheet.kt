@@ -1,5 +1,8 @@
 package id.putarlokal.app
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.view.LayoutInflater
@@ -52,14 +55,14 @@ import kotlin.math.roundToInt
 val MiniHeight = 64.dp
 
 @Composable
-fun MainPlayerView(state: AppState, modifier: Modifier, crop: Boolean = false) {
+fun MainPlayerView(state: AppState, modifier: Modifier, crop: Boolean = false, pip: Boolean = false) {
     AndroidView(
         factory = {
             (LayoutInflater.from(it).inflate(R.layout.main_player, null) as PlayerView)
                 .apply { keepScreenOn = true }
         },
         update = {
-            it.player = state.player
+            it.player = if (state.inPip == pip) state.player else null
             it.resizeMode = if (crop) AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             else AspectRatioFrameLayout.RESIZE_MODE_FIT
         },
@@ -92,6 +95,8 @@ fun PlayerSheet(state: AppState, v: Video, sheet: Animatable<Float, AnimationVec
             bars.hide(WindowInsetsCompat.Type.systemBars())
         }
         onDispose {
+            state.locked = false
+            state.zoom = false
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             bars.show(WindowInsetsCompat.Type.systemBars())
         }
@@ -120,6 +125,7 @@ fun PlayerSheet(state: AppState, v: Video, sheet: Animatable<Float, AnimationVec
         }
         val dragModifier = Modifier.draggable(
             drag, Orientation.Vertical,
+            enabled = !state.locked,
             onDragStarted = { fullDrag = 0f },
             onDragStopped = { velocity ->
                 if (full) {
@@ -174,8 +180,11 @@ fun PlayerSheet(state: AppState, v: Video, sheet: Animatable<Float, AnimationVec
                         androidx.compose.ui.unit.lerp(videoFull, MiniHeight, t)
                     )
                 Box(videoModifier.then(dragModifier)) {
-                    MainPlayerView(state, Modifier.fillMaxSize())
-                    if (t < 0.05f) Controls(state, v)
+                    MainPlayerView(state, Modifier.fillMaxSize(), crop = full && state.zoom)
+                    if (t < 0.05f) {
+                        Controls(state, v)
+                        UpNext(state)
+                    }
                     else Box(Modifier.fillMaxSize().clickable { state.expanded = true })
                 }
                 if (t > 0.95f) Progress(state, v, Modifier.align(Alignment.BottomStart))
@@ -206,12 +215,12 @@ private fun Controls(state: AppState, v: Video) {
     var jump by remember { mutableIntStateOf(0) }
     var jumpCount by remember { mutableIntStateOf(0) }
     var fast by remember { mutableStateOf(false) }
-    var speedMenu by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
     var touch by remember { mutableIntStateOf(0) }
     val pos by position(state)
 
-    LaunchedEffect(visible, state.playing, scrub, touch, speedMenu) {
-        if (visible && state.playing && scrub == null && !speedMenu) {
+    LaunchedEffect(visible, state.playing, scrub, touch, settings) {
+        if (visible && state.playing && scrub == null && !settings) {
             delay(3000)
             visible = false
         }
@@ -221,7 +230,30 @@ private fun Controls(state: AppState, v: Video) {
         jump = 0
     }
 
-    Box(Modifier.fillMaxSize().pointerInput(Unit) {
+    if (state.locked) {
+        Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { visible = !visible } }) {
+            if (visible) FilledTonalButton({ state.locked = false }, Modifier.align(Alignment.TopCenter).padding(top = 24.dp)) {
+                Icon(Icons.Default.LockOpen, null)
+                Text(" Buka kunci")
+            }
+        }
+        return
+    }
+    if (settings) PlayerSettings(state) { settings = false }
+
+    Box(Modifier.fillMaxSize().pointerInput(state.fullscreen) {
+        if (state.fullscreen) awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            do {
+                val event = awaitPointerEvent()
+                if (event.changes.count { it.pressed } >= 2) {
+                    val zoom = event.calculateZoom()
+                    if (zoom > 1.01f) state.zoom = true else if (zoom < 0.99f) state.zoom = false
+                    event.changes.forEach { it.consume() }
+                }
+            } while (event.changes.any { it.pressed })
+        }
+    }.pointerInput(Unit) {
         detectTapGestures(
             onTap = { visible = !visible },
             onDoubleTap = { offset ->
@@ -250,14 +282,10 @@ private fun Controls(state: AppState, v: Video) {
                         Icon(Icons.Default.KeyboardArrowDown, "Perkecil", tint = Color.White)
                     }
                     Spacer(Modifier.weight(1f))
-                    Box {
-                        TextButton({ speedMenu = true }) { Text("${state.speed}x", color = Color.White) }
-                        DropdownMenu(speedMenu, { speedMenu = false }) {
-                            listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach {
-                                DropdownMenuItem({ Text("${it}x") }, { state.changeSpeed(it); speedMenu = false })
-                            }
-                        }
+                    if (state.fullscreen) IconButton({ state.locked = true; visible = false }) {
+                        Icon(Icons.Default.Lock, "Kunci layar", tint = Color.White)
                     }
+                    IconButton({ settings = true }) { Icon(Icons.Default.Settings, "Setelan", tint = Color.White) }
                 }
                 Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(32.dp), verticalAlignment = Alignment.CenterVertically) {
                     CircleButton(Icons.Default.SkipPrevious, 44) { touch++; state.previous(v)?.let { state.play(it) } }
@@ -316,7 +344,7 @@ private fun Details(state: AppState, v: Video) {
             var more by remember(v.id) { mutableStateOf(false) }
             Column(Modifier.clickable { more = !more }.padding(12.dp).animateContentSize()) {
                 Text(v.title, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = if (more) 10 else 2, overflow = TextOverflow.Ellipsis)
-                Text("${info(v)}  ...selengkapnya".takeIf { !more } ?: "${info(v)}\nResolusi ${v.width}×${v.height}\nDurasi ${duration(v.durationMs)}",
+                Text("${info(state, v)}  ...selengkapnya".takeIf { !more } ?: "${info(state, v)}\nUkuran ${fileSize(v.size)}\nResolusi ${v.width}×${v.height}\nDurasi ${duration(v.durationMs)}",
                     color = Color.Gray, fontSize = 12.sp)
             }
         }
@@ -327,10 +355,66 @@ private fun Details(state: AppState, v: Video) {
                 AssistChip({ state.toggleLiked(v.id) }, { Text(if (liked) "Disukai" else "Suka") }, shape = CircleShape,
                     leadingIcon = { Icon(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUpOutline, null, Modifier.size(18.dp).graphicsLayer { scaleX = bounce; scaleY = bounce }) })
                 AssistChip({ state.toggleLater(v.id) }, { Text(if (v.id in state.later) "Tersimpan" else "Simpan") }, shape = CircleShape)
+                var adding by remember { mutableStateOf(false) }
+                AssistChip({ adding = true }, { Text("Playlist") }, shape = CircleShape)
+                AssistChip({ state.toggleLoop() }, { Text(if (state.loop) "Ulangi: aktif" else "Ulangi") }, shape = CircleShape)
                 AssistChip({ share(context, v) }, { Text("Bagikan") }, shape = CircleShape)
+                if (adding) PlaylistDialog(state, v) { adding = false }
             }
-            Text("Berikutnya", Modifier.padding(12.dp), fontWeight = FontWeight.Bold)
+            val queued = state.queue.mapNotNull { id -> state.videos.find { it.id == id } }
+            if (queued.isNotEmpty()) {
+                Text("Antrean (${queued.size})", Modifier.padding(12.dp), fontWeight = FontWeight.Bold)
+                queued.forEach { item ->
+                    ListItem(
+                        { Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        Modifier.clickable { state.play(item) },
+                        leadingContent = { Thumb(item, Modifier.size(80.dp, 45.dp)) },
+                        trailingContent = { IconButton({ state.dequeue(item.id) }) { Icon(Icons.Default.Close, "Hapus") } })
+                }
+            }
+            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Berikutnya", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                Text("Putar otomatis  ", fontSize = 12.sp)
+                Switch(state.autoplay, { state.changeAutoplay(it) })
+            }
         }
         items(state.feed.filter { !it.isShort && it.id != v.id }, key = { it.id }) { BigCard(state, it) }
+    }
+}
+
+@Composable
+private fun UpNext(state: AppState) {
+    val target = state.upNext ?: return
+    Column(Modifier.fillMaxSize().background(Color(0xE6000000)), Arrangement.Center, Alignment.CenterHorizontally) {
+        Text("Berikutnya dalam ${state.countdown}", color = Color.White, fontSize = 12.sp)
+        Text(target.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 24.dp))
+        LinearProgressIndicator({ (6 - state.countdown) / 5f }, Modifier.padding(12.dp).width(160.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            TextButton({ state.cancelNext() }) { Text("Batal", color = Color.White) }
+            Button({ state.play(target, state.expanded) }) { Text("Putar sekarang") }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlayerSettings(state: AppState, onClose: () -> Unit) {
+    ModalBottomSheet(onClose) {
+        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+            Text("Kecepatan", fontWeight = FontWeight.Bold)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach {
+                    FilterChip(state.speed == it, { state.changeSpeed(it) }, { Text("${it}x") })
+                }
+            }
+            Text("Timer tidur", Modifier.padding(top = 12.dp), fontWeight = FontWeight.Bold)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0, 10, 15, 30, 45, 60).forEach {
+                    FilterChip(state.sleepMinutes == it, { state.sleepAfter(it) }, { Text(if (it == 0) "Mati" else "$it menit") })
+                }
+            }
+            ListItem({ Text("Ulangi video ini") }, trailingContent = { Switch(state.loop, { state.toggleLoop() }) })
+            ListItem({ Text("Putar otomatis") }, trailingContent = { Switch(state.autoplay, { state.changeAutoplay(it) }) })
+        }
     }
 }

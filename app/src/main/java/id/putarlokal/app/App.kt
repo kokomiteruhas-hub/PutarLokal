@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 
 @Composable
 fun App(state: AppState) {
@@ -24,8 +25,8 @@ fun App(state: AppState) {
     val tabs = listOf(
         Triple("Beranda", Icons.Filled.Home, Icons.Outlined.Home),
         Triple("Klip", Icons.Filled.Bolt, Icons.Outlined.Bolt),
-        Triple("Riwayat", Icons.Filled.History, Icons.Outlined.History),
-        Triple("Koleksi", Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary),
+        Triple("Folder", Icons.Filled.Folder, Icons.Outlined.Folder),
+        Triple("Anda", Icons.Filled.AccountCircle, Icons.Outlined.AccountCircle),
     )
     val holder = rememberSaveableStateHolder()
     // 0 = halaman tonton penuh, 1 = mini player.
@@ -44,6 +45,16 @@ fun App(state: AppState) {
     }
     BackHandler(tab != 0 && !state.expanded) { select(0) }
 
+    val host = remember { SnackbarHostState() }
+    val gone = state.justHidden
+    LaunchedEffect(gone) {
+        if (gone != null) {
+            val result = host.showSnackbar("Video disembunyikan", "Urungkan", duration = SnackbarDuration.Short)
+            if (result == SnackbarResult.ActionPerformed) state.unhide(gone.id)
+            state.justHidden = null
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val bottom = with(density) { navHeight.toDp() } +
@@ -52,15 +63,16 @@ fun App(state: AppState) {
             Crossfade(tab, animationSpec = tween(180), label = "tab") { page ->
                 holder.SaveableStateProvider(page) {
                     when (page) {
-                        0 -> Home(state)
+                        0 -> Home(state) { id -> state.clipStart = id; select(1) }
                         1 -> Klip(state)
-                        2 -> History(state)
-                        else -> Library(state)
+                        2 -> Folders(state)
+                        else -> You(state)
                     }
                 }
             }
         }
         if (showSheet) PlayerSheet(state, current!!, sheet, navHeight)
+        SnackbarHost(host, Modifier.align(Alignment.BottomCenter).padding(bottom = with(density) { navHeight.toDp() } + 8.dp))
         if (!state.fullscreen) NavigationBar(
             Modifier.align(Alignment.BottomCenter)
                 .onSizeChanged { navHeight = it.height }
@@ -72,5 +84,6 @@ fun App(state: AppState) {
                     { Icon(if (tab == i) on else off, label) }, label = { Text(label) })
             }
         }
+        if (state.inPip) MainPlayerView(state, Modifier.fillMaxSize(), pip = true)
     }
 }

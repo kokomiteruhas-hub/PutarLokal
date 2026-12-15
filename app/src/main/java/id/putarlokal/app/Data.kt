@@ -68,6 +68,8 @@ fun loadVideos(context: Context): List<Video> {
     return result
 }
 
+data class Playlist(val name: String, val ids: List<Long>)
+
 /** Riwayat, posisi terakhir, suka, dan tonton nanti. Disimpan di HP. */
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("putarlokal", Context.MODE_PRIVATE)
@@ -77,6 +79,27 @@ class Store(context: Context) {
 
     fun save(key: String, ids: List<Long>) {
         prefs.edit().putString(key, ids.joinToString(",")).apply()
+    }
+
+    fun text(key: String): String = prefs.getString(key, "")!!
+    fun setText(key: String, value: String) = prefs.edit().putString(key, value).apply()
+    fun flag(key: String, default: Boolean) = prefs.getBoolean(key, default)
+    fun setFlag(key: String, value: Boolean) = prefs.edit().putBoolean(key, value).apply()
+    fun number(key: String) = prefs.getLong(key, 0L)
+    fun setNumber(key: String, value: Long) = prefs.edit().putLong(key, value).apply()
+
+    fun playlists(): List<Playlist> = runCatching {
+        val json = org.json.JSONObject(text("playlists").ifEmpty { "{}" })
+        json.keys().asSequence().map { name ->
+            val ids = json.getJSONArray(name)
+            Playlist(name, List(ids.length()) { ids.getLong(it) })
+        }.sortedBy { it.name.lowercase() }.toList()
+    }.getOrDefault(emptyList())
+
+    fun savePlaylists(all: List<Playlist>) {
+        val json = org.json.JSONObject()
+        all.forEach { json.put(it.name, org.json.JSONArray(it.ids)) }
+        setText("playlists", json.toString())
     }
 
     fun position(id: Long) = prefs.getLong("pos_$id", 0L)

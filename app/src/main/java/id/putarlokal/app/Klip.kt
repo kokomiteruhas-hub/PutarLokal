@@ -38,6 +38,13 @@ fun Klip(state: AppState) {
             pager.scrollToPage(0)
         }
     }
+    LaunchedEffect(state.clipStart, list.size) {
+        val index = list.indexOfFirst { it.id == state.clipStart }
+        if (index >= 0) {
+            pager.scrollToPage(index)
+            state.clipStart = null
+        }
+    }
     val active = list.getOrNull(pager.settledPage)
     LaunchedEffect(active?.id) { active?.let { state.play(it, expand = false) } }
 
@@ -101,6 +108,7 @@ private fun ClipPage(state: AppState, v: Video, active: Boolean) {
             SideButton(Icons.Default.ThumbUp, "Suka", v.id in state.liked) { state.toggleLiked(v.id) }
             SideButton(Icons.Default.Bookmark, "Simpan", v.id in state.later) { state.toggleLater(v.id) }
             SideButton(Icons.Default.Share, "Bagikan", false) { share(context, v) }
+            Menu(state, v, Color.White)
         }
         Text("${v.folder}\n${v.title}", color = Color.White, maxLines = 3,
             modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 80.dp, bottom = 16.dp))

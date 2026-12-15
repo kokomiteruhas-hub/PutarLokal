@@ -1,5 +1,8 @@
 package id.putarlokal.app
 
+import android.text.format.DateUtils
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
@@ -56,7 +59,11 @@ fun fileSize(bytes: Long): String =
     if (bytes >= 1L shl 30) String.format(Locale.US, "%.1f GB", bytes / 1073741824.0)
     else String.format(Locale.US, "%.0f MB", bytes / 1048576.0)
 
-fun info(v: Video) = "${v.folder} • ${fileSize(v.size)}"
+fun info(state: AppState, v: Video): String {
+    val age = DateUtils.getRelativeTimeSpanString(v.addedSec * 1000, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+    val views = state.views(v.id)
+    return listOfNotNull(v.folder, if (views > 0) "${views}x ditonton" else null, age.toString()).joinToString(" • ")
+}
 
 private val cache = object : LruCache<Long, Bitmap>(32 * 1024 * 1024) {
     override fun sizeOf(key: Long, value: Bitmap) = value.byteCount
@@ -127,7 +134,7 @@ fun Preview(v: Video, modifier: Modifier) {
 
 /** Ketuk = putar. Tekan lama dan tahan = preview. Lepas = berhenti. */
 @Composable
-fun PreviewThumb(v: Video, progress: Float, modifier: Modifier, onClick: () -> Unit) {
+fun PreviewThumb(v: Video, progress: Float, modifier: Modifier, auto: Boolean = false, onClick: () -> Unit) {
     var previewing by remember(v.id) { mutableStateOf(false) }
     val click by rememberUpdatedState(onClick)
     var pressed by remember { mutableStateOf(false) }
@@ -149,8 +156,8 @@ fun PreviewThumb(v: Video, progress: Float, modifier: Modifier, onClick: () -> U
         )
     }) {
         Thumb(v, Modifier.fillMaxSize())
-        if (previewing) Preview(v, Modifier.fillMaxSize())
-        else Text(
+        if (previewing || auto) Preview(v, Modifier.fillMaxSize())
+        if (!previewing && !auto) Text(
             duration(v.durationMs), color = Color.White, fontSize = 12.sp,
             modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
                 .background(Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp)
@@ -163,20 +170,53 @@ fun PreviewThumb(v: Video, progress: Float, modifier: Modifier, onClick: () -> U
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Menu(state: AppState, v: Video) {
+fun Menu(state: AppState, v: Video, tint: Color = Color.Unspecified) {
     var open by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, "Menu") }
+    IconButton(onClick = { open = true }) {
+        Icon(Icons.Default.MoreVert, "Menu", tint = if (tint == Color.Unspecified) LocalContentColor.current else tint)
+    }
+    if (adding) PlaylistDialog(state, v) { adding = false }
     if (open) ModalBottomSheet({ open = false }) {
         @Composable
         fun Item(text: String, action: () -> Unit) {
-            ListItem({ Text(text) }, Modifier.clickable { action(); open = false })
+            ListItem({ Text(text) }, Modifier.clickable { open = false; action() })
         }
-        Item(if (v.id in state.later) "Hapus dari Tonton nanti" else "Simpan ke Tonton nanti") { state.toggleLater(v.id) }
-        Item(if (v.id in state.liked) "Batal suka" else "Suka") { state.toggleLiked(v.id) }
-        Item("Bagikan") { share(context, v) }
-        Spacer(Modifier.height(24.dp))
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            Item("Putar berikutnya") { state.playNext(v) }
+            Item("Tambahkan ke antrean") { state.enqueue(v) }
+            Item(if (v.id in state.later) "Hapus dari Tonton nanti" else "Simpan ke Tonton nanti") { state.toggleLater(v.id) }
+            Item("Simpan ke playlist") { adding = true }
+            Item(if (v.id in state.liked) "Batal suka" else "Suka") { state.toggleLiked(v.id) }
+            if (v.id in state.history) Item("Hapus dari riwayat") { state.removeHistory(v.id) }
+            Item("Tidak tertarik (sembunyikan)") { state.hide(v) }
+            Item("Bagikan") { share(context, v) }
+        }
     }
+}
+
+@Composable
+fun PlaylistDialog(state: AppState, v: Video, onClose: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Simpan ke playlist") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                state.playlists.forEach { list ->
+                    Row(Modifier.fillMaxWidth().clickable { state.toggleInPlaylist(list.name, v.id) }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(v.id in list.ids, { state.toggleInPlaylist(list.name, v.id) })
+                        Text(list.name)
+                    }
+                }
+                OutlinedTextField(name, { name = it }, label = { Text("Playlist baru") }, singleLine = true)
+            }
+        },
+        confirmButton = {
+            TextButton({ state.createPlaylist(name, v.id); onClose() }) { Text("Selesai") }
+        }
+    )
 }
 
 fun share(context: Context, v: Video) {
@@ -188,16 +228,16 @@ fun share(context: Context, v: Video) {
 
 /** Kartu besar di Beranda. */
 @Composable
-fun BigCard(state: AppState, v: Video) {
+fun BigCard(state: AppState, v: Video, auto: Boolean = false) {
     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-        PreviewThumb(v, state.progress(v), Modifier.fillMaxWidth().aspectRatio(16f / 9f)) { state.play(v) }
+        PreviewThumb(v, state.progress(v), Modifier.fillMaxWidth().aspectRatio(16f / 9f), auto) { state.play(v) }
         Row(Modifier.padding(start = 12.dp, top = 10.dp)) {
             Box(Modifier.size(36.dp).clip(CircleShape).background(Color(0xFF115E59)), Alignment.Center) {
                 Text(v.folder.take(1).uppercase())
             }
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(v.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                Text(info(v), color = Color.Gray, fontSize = 12.sp)
+                Text(info(state, v), color = Color.Gray, fontSize = 12.sp)
             }
             Menu(state, v)
         }
@@ -214,7 +254,7 @@ fun RowCard(state: AppState, v: Video) {
         ) { state.play(v) }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(v.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
-            Text(info(v), color = Color.Gray, fontSize = 12.sp, maxLines = 2)
+            Text(info(state, v), color = Color.Gray, fontSize = 12.sp, maxLines = 2)
         }
         Menu(state, v)
     }

@@ -65,14 +65,31 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (state.current != null && state.player.isPlaying) runCatching {
+            enterPictureInPictureMode(
+                android.app.PictureInPictureParams.Builder()
+                    .setAspectRatio(android.util.Rational(16, 9)).build()
+            )
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        state.inPip = isInPictureInPictureMode
+    }
+
     override fun onStart() {
         super.onStart()
+        state.foreground = true
         granted = allowed()
         if (granted) state.refresh()
     }
 
     override fun onStop() {
         super.onStop()
+        state.foreground = false
         state.player.pause()
     }
 }
