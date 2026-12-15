@@ -36,6 +36,6 @@ jobs:
       - name: Uji pasang dan buka di emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: 33
           arch: x86_64
           script: sh uji.sh
