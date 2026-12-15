@@ -2,11 +2,14 @@
 # Pasang APK di emulator, buat contoh video, buka aplikasi, lalu cari crash.
 set -e
 PKG=id.putarlokal.app
-adb shell mkdir -p /sdcard/Movies
-adb shell screenrecord --time-limit 5 /sdcard/Movies/lanskap.mp4
-adb shell screenrecord --time-limit 5 --size 720x1280 /sdcard/Movies/tegak.mp4
-adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Movies/lanskap.mp4
-adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Movies/tegak.mp4
+adb shell mkdir -p /sdcard/Movies || true
+# Contoh video hanya pelengkap; kalau gagal dibuat, uji pasang tetap jalan.
+adb shell screenrecord --time-limit 5 /data/local/tmp/lanskap.mp4 || true
+adb shell screenrecord --time-limit 5 --size 720x1280 /data/local/tmp/tegak.mp4 || true
+for f in lanskap tegak; do
+  adb shell cp /data/local/tmp/$f.mp4 /sdcard/Movies/$f.mp4 || true
+  adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Movies/$f.mp4 || true
+done
 echo "== PASANG =="
 adb install app/build/outputs/apk/release/app-release.apk
 adb shell pm grant $PKG android.permission.READ_MEDIA_VIDEO
